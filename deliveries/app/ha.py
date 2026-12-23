@@ -83,9 +83,10 @@ def tick(sn):
 SENSORS = [("packages_arriving_today","Packages arriving today","today"),("packages_arriving_tomorrow","Packages arriving tomorrow","tomorrow"),("packages_in_transit","Packages in transit","in_transit"),("packages_out_for_delivery","Packages out for delivery","ofd"),
  ("packages_delivered_today","Packages delivered today","delivered_today"),("expected_mail_today","Expected mail today","mail_today"),("delayed_packages","Delayed packages","delayed"),("unidentified_shipments","Unidentified shipments","unidentified"),
  ("delivery_exceptions","Delivery exceptions","exceptions"),("packages_awaiting_retrieval","Packages awaiting retrieval","waiting"),("next_delivery_eta","Next delivery ETA","next_eta"),("next_delivery_carrier","Next delivery carrier","next_carrier"),("next_delivery_item","Next delivery item","next_item")]
+FEED = ("package_activity", "Package activity")
 BINARY = [("package_delivered_today","Package delivered today","b_delivered"),("mail_expected","Mail expected","b_mail"),("delivery_imminent","Delivery imminent","b_imminent"),("signature_required","Signature required","b_sign")]
 class Mqtt:
-    def __init__(s): s.c = None; s.last = None
+    def __init__(s): s.c = None; s.last = None; s.lastb = None
     def start(s):
         cfg = None
         if SUPERVISOR_TOKEN:
@@ -105,7 +106,9 @@ class Mqtt:
                 # One entity carries the short list; individual parcels never become entities, so the database stays small.
                 if oid == "packages_arriving_today": cfg.update(json_attributes_topic="deliveries/list")
                 s.c.publish(f"homeassistant/{dom}/deliveries/{oid}/config", json.dumps(cfg), retain=True)
-        s.c.publish("deliveries/online", "online", retain=True); s.last = None
+        s.c.publish("homeassistant/sensor/deliveries/package_activity/config", json.dumps({"unique_id": "deliveries_package_activity", "default_entity_id": "sensor.package_activity", "name": "Package activity", "icon": "mdi:package-variant-closed", "device": dev,
+            "state_topic": "deliveries/board", "value_template": "{{ value_json.open }}", "unit_of_measurement": "packages", "json_attributes_topic": "deliveries/board", "availability_topic": "deliveries/online"}), retain=True)
+        s.c.publish("deliveries/online", "online", retain=True); s.last = None; s.lastb = None
     def publish(s, sn):
         if not s.c or not s.c.is_connected(): return
         hide = prefs()["hide_items"]; nx = min((x for x in sn["today"] if (x.get("eta") or {}).get("mid") or (x.get("eta") or {}).get("hi")), key=lambda x: x["eta"].get("mid") or x["eta"]["hi"], default=None) or (sn["today"] or [None])[0]
@@ -115,6 +118,9 @@ class Mqtt:
                   b_delivered="ON" if sn["delivered_today"] else "OFF", b_mail="ON" if sn["mail_today"] else "OFF", b_sign="ON" if any(x["signature"] for x in sn["today"]) else "OFF",
                   b_imminent="ON" if any(x["status"] == "out_for_delivery" and ((x["stops"] is not None and x["stops"] <= 5) or ((x.get("eta") or {}).get("mid") and -900 <= x["eta"]["mid"] - now <= 1800)) for x in sn["today"]) else "OFF")
         ls = {"deliveries": [{"item": label(x, hide)[:80], "carrier": NAMES.get(x["carrier"], "Unknown"), "status": x["status"], "from": clock(x["eta"]["lo"]) if (x.get("eta") or {}).get("lo") else None, "to": clock(x["eta"]["hi"]) if (x.get("eta") or {}).get("hi") else None} for x in sn["today"][:10]]}
+        from . import views
+        bd = views.board(sn, hide); bd["open"] = sum(x["stage"] != "delivered" for x in bd["packages"]); b = json.dumps(bd, sort_keys=True)
+        if b != s.lastb: s.lastb = b; s.c.publish("deliveries/board", b, retain=True)
         cur = json.dumps([st, ls], sort_keys=True)
         if cur != s.last: s.last = cur; s.c.publish("deliveries/state", json.dumps(st), retain=True); s.c.publish("deliveries/list", json.dumps(ls), retain=True)
 

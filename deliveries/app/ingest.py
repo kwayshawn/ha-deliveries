@@ -75,7 +75,7 @@ def put(p, source="email"):
             u["archived"] = 0
         if newest: u["updated_ts"] = p["ts"]
         db.update("shipments", r["id"], **u)
-        db.x("INSERT OR IGNORE INTO events(shipment_id,ts,status,text,location,source) VALUES(?,?,?,?,?,?)", r["id"], p["ts"], st, p.get("subject") or HEAD.get(st), p.get("location"), source)
+        if changed or not p.get("quiet"): db.x("INSERT OR IGNORE INTO events(shipment_id,ts,status,text,location,source) VALUES(?,?,?,?,?,?)", r["id"], p["ts"], st, p.get("subject") or HEAD.get(st), p.get("location"), source)
         settle(r["id"])
         out.append((r["id"], changed, new))
     return out

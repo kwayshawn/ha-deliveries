@@ -109,7 +109,7 @@ def predict(s, now=None):
     if s["status"] in ("delivered", "cancelled", "return", "ordered", "label", "pickup"): return None
     d = s["eta_date"] or (day(now).isoformat() if s["status"] == "out_for_delivery" else None)
     if s["status"] == "out_for_delivery" and d < day(now).isoformat() and s["ofd_ts"] and day(s["ofd_ts"]) == day(now): d = day(now).isoformat()
-    if not d: return {"basis": "none", "why": "No delivery date from the carrier yet."}
+    if not d: return {"basis": "none", "why": "None of your connected sources has given a delivery date yet."}
     if d < day(now).isoformat(): return {"basis": "none", "date": d, "why": "The expected date has passed with no delivery confirmation."}
     noon = int(datetime.fromisoformat(d + "T12:00").replace(tzinfo=TZ).timestamp()); at = lambda m: noon + int(round((m - 720) * 60))
     o = (mod(s["eta_from"]) if s["eta_from"] else None, mod(s["eta_to"])) if s["eta_to"] and day(s["eta_to"]).isoformat() == d else None

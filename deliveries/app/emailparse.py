@@ -171,7 +171,7 @@ def parse(raw):
         eta_from=mins(a) if kind != "delivered" else None, eta_to=mins(b) if kind != "delivered" else None,
         stops=(int(stops[1]) if stops[1].isdigit() else words.index(stops[1].lower())) if stops else None,
         reported_ts=stated_time(text, sent) if kind == "delivered" else None,
-        signature=bool(re.search(r"signature (is |will be )?required", text, re.I) and not re.search(r"no signature (is )?required", text, re.I)),
+        signature=bool(re.search(r"signature (is |will be )?(required|needed)", text, re.I) and not re.search(r"no signature (is |will be )?(required|needed)", text, re.I)),
         instructions=ins[1].strip() if ins and kind == "delivered" else None, text=text)
     return out
 

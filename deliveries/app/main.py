@@ -6,7 +6,7 @@ import httpx
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import carriers, db, eta, evidence, ha, ingest, mailbox, ocr, parcel, views
+from . import carrier_api, carriers, db, eta, evidence, ha, ingest, mailbox, ocr, parcel, views
 from .config import DATA, DEMO, IS_HA_APP, MEDIA, OPT, SUPERVISOR_TOKEN, TZ
 from .secrets_store import seal, unseal
 
@@ -44,6 +44,15 @@ def job_parcel():
     a = db.one("SELECT * FROM accounts WHERE kind='parcel' AND enabled=1")
     if not a: return "off"
     parcel.sync(a, ha.on_change)
+def job_carriers(force=False):
+    acc = db.q("SELECT * FROM accounts WHERE kind IN ('ups','fedex','dhl') AND enabled=1"); bad = []
+    if not acc: return "off"
+    for a in acc:
+        try: carrier_api.sync(a, ha.on_change, force)
+        except Exception as e:
+            db.update("accounts", a["id"], last_error=str(e)[:200]); bad.append(f"{a['label']}: {e}")
+            if isinstance(e, PermissionError): ha.notify("auth", f"auth-{a['id']}-{datetime.now(TZ).date()}", f"{a['label']} needs reconnecting", str(e))
+    if bad: raise RuntimeError("; ".join(bad)[:250])
 def job_camera():
     if not OPT["frigate_url"] or DEMO: return "off"
     after = max(db.kv("frigate_after", 0) - 900, int(time.time()) - 8 * 86400); evidence.import_visits(after); evidence.import_porch(int(time.time()) - 11 * 86400 if not db.kv("porch_seeded") else int(time.time()) - 86400)
@@ -80,7 +89,7 @@ async def life(app):
         try: bus.start()
         except Exception as e: db.health("MQTT entities", "error", e)
     jobs = [every("Prediction model", job_model, 6 * 3600), every("Dashboard and entities", job_publish, 60), every("Storage cleanup", job_clean, 86400)]
-    if not DEMO: jobs += [every("Email", job_mail, mail_pace), every("Parcel app", job_parcel, lambda: 300 if mail_pace() == 120 else 900), every("Camera evidence", job_camera, 180), every("Weather", job_weather, 3600)]
+    if not DEMO: jobs += [every("Email", job_mail, mail_pace), every("Parcel app", job_parcel, lambda: 300 if mail_pace() == 120 else 900), every("Carrier connections", job_carriers, 300), every("Camera evidence", job_camera, 180), every("Weather", job_weather, 3600)]
     if IS_HA_APP: jobs.append(ha.listen(lambda: (wake["Camera evidence"].set() if "Camera evidence" in wake else None)))
     ts = [asyncio.create_task(j) for j in jobs]; yield
     for t in ts: t.cancel()
@@ -141,6 +150,9 @@ def action(sid: int, what: str, req: Request):
 def edit(sid: int, req: Request, b: dict = Body()):
     need(sid); u = {k: str(b[k])[:200] or None for k in ("title", "retailer") if k in b}
     if b.get("carrier") in carriers.NAMES: u["carrier"] = b["carrier"]
+    if b.get("date"):
+        try: d = datetime.strptime(b["date"], "%Y-%m-%d"); at = lambda t: int(datetime.strptime(f"{b['date']} {t}", "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp()) if t else None; u.update(eta_date=b["date"], eta_from=at(b.get("from")), eta_to=at(b.get("to")))
+        except ValueError: raise HTTPException(400, "That date or time could not be read")
     db.update("shipments", sid, **u); db.audit(who(req), f"edited #{sid}"); return shipment(sid)
 @app.post("/api/add")
 def add(req: Request, b: dict = Body()):
@@ -201,14 +213,19 @@ def save(req: Request, b: dict = Body()):
 @app.post("/api/accounts")
 def account(req: Request, b: dict = Body()):
     k = b.get("provider")
-    if k == "parcel": key = str(b.get("password", "")).strip(); sec, label, kind = {"key": key}, "Parcel app", "parcel"; r = httpx.get("https://api.parcel.app/external/deliveries/", headers={"api-key": key}, timeout=20); ok = r.status_code == 200 and r.json().get("success")
+    if k in carrier_api.NAMES:
+        sec, label, kind = {"id": str(b.get("user", "")).strip(), "secret": str(b.get("password", "")).strip()}, carrier_api.NAMES[k], k
+        try: ok = carrier_api.test(k, sec)
+        except PermissionError as e: raise HTTPException(400, f"{e}. Check that both were copied fully and are the production keys, not test ones.")
+        except httpx.HTTPError as e: raise HTTPException(400, f"Could not reach {label} ({type(e).__name__}).")
+    elif k == "parcel": key = str(b.get("password", "")).strip(); sec, label, kind = {"key": key}, "Parcel app", "parcel"; r = httpx.get("https://api.parcel.app/external/deliveries/", headers={"api-key": key}, timeout=20); ok = r.status_code == 200 and r.json().get("success")
     else:
         host = mailbox.HOSTS.get(k) or str(b.get("host", "")).strip(); user, pw = str(b.get("user", "")).strip(), str(b.get("password", "")).strip(); pw = pw.replace(" ", "") if k in ("gmail", "yahoo") else pw; sec, label, kind = {"host": host, "user": user, "password": pw}, user, "imap"
         try: ok = mailbox.test(host, user, pw)
         except Exception as e: raise HTTPException(400, "The mail server refused that sign-in. Use an app password, not your normal password." if "LOGIN" in str(e).upper() or "AUTH" in str(e).upper() else f"Could not reach the mail server ({type(e).__name__}).")
     if not ok: raise HTTPException(400, "That key was not accepted.")
     db.x("DELETE FROM accounts WHERE label=? AND kind=?", label, kind); db.insert("accounts", kind=kind, label=label, secret=seal(sec)); db.audit(who(req), f"connected {label}")
-    n = "Parcel app" if kind == "parcel" else "Email"; n in wake and loop_set(n); return {"ok": True}
+    n = "Parcel app" if kind == "parcel" else "Email" if kind == "imap" else "Carrier connections"; n in wake and loop_set(n); return {"ok": True}
 def loop_set(n): app.state.loop.call_soon_threadsafe(wake[n].set)
 @app.middleware("http")
 async def keeploop(req, nxt): app.state.loop = asyncio.get_running_loop(); return await nxt(req)
@@ -222,7 +239,9 @@ def ms2(req: Request, b: dict = Body()):
 @app.delete("/api/accounts/{aid}")
 def disconnect(aid: int, req: Request): db.x("DELETE FROM accounts WHERE id=?", aid); db.audit(who(req), f"disconnected account {aid}"); return {"ok": True}
 @app.post("/api/refresh")
-def refresh(): [loop_set(n) for n in ("Email", "Parcel app", "Camera evidence", "Dashboard and entities") if n in wake]; return {"ok": True}
+def refresh():
+    db.x("UPDATE shipments SET checked_ts=NULL WHERE archived=0 AND COALESCE(checked_ts,0)<?", int(time.time()) - 300)
+    [loop_set(n) for n in ("Email", "Carrier connections", "Parcel app", "Camera evidence", "Dashboard and entities") if n in wake]; return {"ok": True}
 @app.get("/api/export.csv")
 def export():
     rows = db.q("SELECT * FROM shipments ORDER BY id"); f = io.StringIO(); w = csv.writer(f)

@@ -10,7 +10,7 @@ def deco(s, full=False):
     s["carrier_name"] = carriers.NAMES.get(s["carrier"], "Unknown carrier"); s["link"] = carriers.link(s["carrier"], s["tracking"]) if s["sender_ok"] or s["tracking"] else None
     s["eta"] = eta.predict(s); s["punctual"] = eta.punctuality(s) if s["status"] == "delivered" else None
     s["weather"] = json.loads(s["weather"]) if s["weather"] else None
-    acct, s["service"] = carriers.ups_parts(s["tracking"]); s["sender_hint"] = None; s["unconfirmed"] = bool(s["archived"] and s["status"] in ("label", "shipped", "delayed", "out_for_delivery", "attempted", "pickup"))
+    acct, svc = carriers.ups_parts(s["tracking"]); s["service"] = s["service"] or svc; s["sender_hint"] = None; s["unconfirmed"] = bool(s["archived"] and s["status"] in ("label", "shipped", "delayed", "out_for_delivery", "attempted", "pickup"))
     if acct and not s["retailer"]:
         # Every UPS shipper has its own account code, so an earlier package can reveal who this one is from.
         m = db.one("SELECT retailer FROM shipments WHERE tracking LIKE ? AND retailer IS NOT NULL ORDER BY updated_ts DESC LIMIT 1", f"1Z{acct}%"); s["sender_hint"] = m and m["retailer"]
@@ -37,6 +37,31 @@ def snapshot(record=False):
      "unidentified": [s for s in live if s["unidentified"] and (s["status"] != "delivered" or not s["retrieved_ts"])], "waiting": [s for s in done if not s["retrieved_ts"] and not s["missing"] and (s["actual_ts"] or 0) > now - 3 * 86400],
      "mail_today": md["letters"] if md else 0, "mail_known": bool(md), "mail_state": md and md["state"], "digest_packages": md["packages"] if md else 0}
     return r
+
+STAGE = {"ordered": "Ordered", "label": "Label created", "shipped": "In transit", "delayed": "Delayed", "exception": "Problem", "attempted": "Delivery attempted", "pickup": "Ready for pickup", "out_for_delivery": "Out for delivery", "delivered": "Delivered"}
+def when(s):
+    """Short arrival text for the wall dashboard."""
+    c = lambda t: datetime.fromtimestamp(t, TZ).strftime("%-I:%M %p").replace(":00", ""); e = s["eta"] or {}; now = datetime.now(TZ).date()
+    dl = lambda d: "Today" if d == now else "Tomorrow" if d == now + timedelta(1) else "Yesterday" if d == now - timedelta(1) else d.strftime("%a, %b %-d")
+    if s["status"] == "delivered": return f"{dl(datetime.fromtimestamp(s['actual_ts'], TZ).date())}, {c(s['actual_ts'])}" if s["actual_ts"] else "Delivered"
+    d = e.get("date") or s["eta_date"]
+    if not d: return "No date yet"
+    d = datetime.fromisoformat(d).date()
+    if d < now: return "Was due " + dl(d)
+    return dl(d) + (f", {c(e['lo'])} to {c(e['hi'])}" if e.get("lo") and e.get("hi") else f", by {c(e['hi'])}" if e.get("hi") else "")
+
+def board(sn, hide=False):
+    """Everything the wall dashboard shows: open packages by arrival, then the newest updates."""
+    nm = lambda s: (None if hide else s["title"]) or (f"{s['retailer']} order" if s["retailer"] else None) or (f"Probably from {s['sender_hint']}" if s.get("sender_hint") else f"{s['carrier_name']} package")
+    rows = [deco(s) for s in db.q("SELECT * FROM shipments WHERE archived=0 AND status NOT IN ('cancelled','return')")]; rows = [r for r in rows if r["status"] != "delivered" or (r["actual_ts"] or 0) > sn["now"] - 2 * 86400]
+    rows.sort(key=lambda r: (r["status"] == "delivered", (r["eta"] or {}).get("date") or r["eta_date"] or "9", (r["eta"] or {}).get("mid") or (r["eta"] or {}).get("hi") or 9e12, -(r["actual_ts"] or 0)))
+    out = []
+    for r in rows[:18]:
+        ev = db.one("SELECT ts,text,status,location FROM events WHERE shipment_id=? AND source!='you' ORDER BY ts DESC,id DESC LIMIT 1", r["id"]) or {}
+        out.append({"id": r["id"], "item": nm(r)[:60], "store": (r["retailer"] or "")[:30], "carrier": r["carrier_name"], "stage": r["status"], "status": STAGE.get(r["status"], r["status"]), "when": when(r), "last": (ev.get("text") or "")[:90], "place": ev.get("location"), "ts": ev.get("ts"), "sign": bool(r["signature"]) and r["status"] != "delivered", "stops": r["stops"] if r["status"] == "out_for_delivery" else None, "out": bool(r["status"] == "delivered" and not r["retrieved_ts"])})
+    ids = {r["id"]: nm(r)[:60] for r in rows}
+    ev = [e for e in db.q("SELECT shipment_id i,ts,status,text,location FROM events WHERE source!='you' AND ts>? ORDER BY ts DESC,id DESC LIMIT 60", sn["now"] - 10 * 86400) if e["i"] in ids]
+    return {"packages": out, "activity": [{"item": ids[e["i"]], "ts": e["ts"], "text": (e["text"] if e["status"] == "scan" else STAGE.get(e["status"], e["text"]) or "")[:90], "place": e["location"], "stage": e["status"]} for e in ev[:14]]}
 
 def analytics():
     rows = db.q("SELECT * FROM shipments"); cur = [r for r in rows if r["status"] == "delivered" and r["address"] == "current" and r["actual_ts"]]
