@@ -6,7 +6,7 @@ import httpx
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import carrier_api, carriers, db, eta, evidence, ha, ingest, mailbox, ocr, parcel, views
+from . import carrier_api, carriers, db, delay, eta, evidence, ha, ingest, mailbox, ocr, parcel, views
 from .config import DATA, DEMO, IS_HA_APP, MEDIA, OPT, SUPERVISOR_TOKEN, TZ
 from .secrets_store import seal, unseal
 
@@ -63,6 +63,7 @@ def job_camera():
     now = int(time.time())
     for s in db.q("SELECT * FROM shipments WHERE status='delivered' AND camera_ts IS NULL AND verify='carrier' AND email_ts BETWEEN ? AND ?", now - 10800, now - 1800):
         if not db.one("SELECT 1 FROM visits WHERE start_ts BETWEEN ? AND ?", s["email_ts"] - 3600, now): ha.notify("discrepancy", f"nocam-{s['id']}", "Marked delivered, nobody seen", f"{ha.label(s, ha.prefs()['hide_items'])}: the door camera saw no one within an hour of the carrier's report.", s["id"], True)
+def job_delays(): delay.run()
 def job_weather():
     if DEMO or not SUPERVISOR_TOKEN: return "off"
     c = httpx.get(evidence.HA + "/config", headers=evidence.H, timeout=10).json(); evidence.weather(c["latitude"], c["longitude"])
@@ -83,13 +84,16 @@ async def life(app):
     db.conn(); MEDIA.mkdir(parents=True, exist_ok=True)
     for r in db.q("SELECT id,tracking FROM shipments WHERE carrier IN ('uniuni','speedx') AND origin='email' AND tracking IS NOT NULL"):
         if not carriers.find(r["tracking"]): db.x("DELETE FROM shipments WHERE id=?", r["id"])        # 1.0.1 read ordinary words as numbers
+    from .emailparse import RETAIL
+    for r in db.q("SELECT id,retailer FROM shipments WHERE status='ordered' AND origin='email' AND tracking IS NULL AND archived=0"):
+        if r["retailer"] not in RETAIL.values(): db.update("shipments", r["id"], archived=1)          # 1.1.0 took food, tickets and pickups for parcels
     if IS_HA_APP:
         try: i = httpx.get("http://supervisor/addons/self/info", headers=evidence.H, timeout=10).json()["data"]; db.setkv("panel_url", f"/hassio/ingress/{i['slug']}")
         except Exception as e: log.warning("panel address unknown: %s", e)
         try: bus.start()
         except Exception as e: db.health("MQTT entities", "error", e)
     jobs = [every("Prediction model", job_model, 6 * 3600), every("Dashboard and entities", job_publish, 60), every("Storage cleanup", job_clean, 86400)]
-    if not DEMO: jobs += [every("Email", job_mail, mail_pace), every("Parcel app", job_parcel, lambda: 300 if mail_pace() == 120 else 900), every("Carrier connections", job_carriers, 300), every("Camera evidence", job_camera, 180), every("Weather", job_weather, 3600)]
+    if not DEMO: jobs += [every("Email", job_mail, mail_pace), every("Parcel app", job_parcel, lambda: 300 if mail_pace() == 120 else 900), every("Carrier connections", job_carriers, 300), every("Delay reasons", job_delays, 420), every("Camera evidence", job_camera, 180), every("Weather", job_weather, 3600)]
     if IS_HA_APP: jobs.append(ha.listen(lambda: (wake["Camera evidence"].set() if "Camera evidence" in wake else None)))
     ts = [asyncio.create_task(j) for j in jobs]; yield
     for t in ts: t.cancel()
@@ -177,25 +181,15 @@ def calendar(month: str):
     for s in db.q("SELECT * FROM shipments WHERE actual_ts>=? AND actual_ts<? ORDER BY actual_ts", int(a.timestamp()), int(b.timestamp())): out.setdefault(eta.day(s["actual_ts"]).isoformat(), []).append(views.deco(s))
     for s in db.q("SELECT * FROM shipments WHERE archived=0 AND status NOT IN ('delivered','cancelled','return') AND eta_date>=? AND eta_date<?", a.date().isoformat(), b.date().isoformat()): out.setdefault(s["eta_date"], []).append(views.deco(s))
     return {"days": out, "mail": {m["day"]: m["letters"] for m in db.q("SELECT day,letters FROM mail_days WHERE day LIKE ?", month + "%")}}
-GEO = {}
 @app.get("/api/map")
 def mapdata():
     home = db.kv("home_xy")
     if not home and SUPERVISOR_TOKEN: c = httpx.get(evidence.HA + "/config", headers=evidence.H, timeout=10).json(); home = [c["latitude"], c["longitude"]]; db.setkv("home_xy", home)
     pts = []
     for s in db.q("SELECT * FROM shipments WHERE archived=0 AND status NOT IN ('delivered','cancelled','return')"):
-        ev = db.q("SELECT location,ts,text FROM events WHERE shipment_id=? AND location IS NOT NULL AND location!='' ORDER BY ts", s["id"]); path = [{**e, "xy": x} for e in ev[-8:] if (x := geocode(e["location"]))]
+        ev = db.q("SELECT location,ts,text FROM events WHERE shipment_id=? AND location IS NOT NULL AND location!='' ORDER BY ts", s["id"]); path = [{**e, "xy": x} for e in ev[-8:] if (x := delay.geocode(e["location"]))]
         if path: pts.append({"id": s["id"], "title": ha.label(s), "carrier": s["carrier"], "path": path})
     return {"home": home, "items": pts, "unlocated": db.one("SELECT COUNT(*) n FROM shipments WHERE archived=0 AND status NOT IN ('delivered','cancelled','return')")["n"] - len(pts)}
-def geocode(place):
-    """City-level only, cached forever, at most one lookup per second (OpenStreetMap's rule)."""
-    k = "geo:" + place.lower()[:80]; v = db.kv(k)
-    if v is not None: return v or None
-    if DEMO or time.time() - GEO.get("t", 0) < 1.1: return None
-    GEO["t"] = time.time()
-    try: r = httpx.get("https://nominatim.openstreetmap.org/search", params={"q": place, "format": "json", "limit": 1}, headers={"User-Agent": "self-hosted-deliveries/1.0"}, timeout=10).json(); v = [float(r[0]["lat"]), float(r[0]["lon"])] if r else False
-    except Exception: return None
-    db.setkv(k, v); return v or None
 @app.get("/api/analytics")
 def analytics(): return views.analytics()
 @app.get("/api/settings")

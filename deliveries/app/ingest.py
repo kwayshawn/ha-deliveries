@@ -75,7 +75,7 @@ def put(p, source="email"):
             u["archived"] = 0
         if newest: u["updated_ts"] = p["ts"]
         db.update("shipments", r["id"], **u)
-        if changed or not p.get("quiet"): db.x("INSERT OR IGNORE INTO events(shipment_id,ts,status,text,location,source) VALUES(?,?,?,?,?,?)", r["id"], p["ts"], st, p.get("subject") or HEAD.get(st), p.get("location"), source)
+        if changed or not p.get("quiet"): db.x("INSERT OR IGNORE INTO events(shipment_id,ts,status,text,location,source) VALUES(?,?,?,?,?,?)", r["id"], p["ts"], st, p.get("why") or p.get("subject") or HEAD.get(st), p.get("location"), source)
         settle(r["id"])
         out.append((r["id"], changed, new))
     return out
@@ -116,5 +116,8 @@ def sweep():
     # Many senders never confirm delivery. Silence is recorded as "no confirmation", never as delivered.
     db.x("""UPDATE shipments SET archived=1 WHERE archived=0 AND missing=0 AND signature=0 AND updated_ts<? AND status IN ('label','shipped','delayed','out_for_delivery','attempted','pickup')
             AND (eta_date<? OR (eta_date IS NULL AND updated_ts<?) OR status='out_for_delivery')""", now - 3 * 86400, past(3), now - 21 * 86400)
+    # Informed Delivery lists a package once and never confirms it, so it closes the day after it was due.
+    db.x("UPDATE shipments SET archived=1 WHERE archived=0 AND missing=0 AND origin='informed_delivery' AND retailer IS NULL AND status='shipped' AND eta_date<?", past(1))
+    db.x("UPDATE shipments SET archived=1 WHERE archived=0 AND status='ordered' AND manual=0 AND (eta_date<? OR (eta_date IS NULL AND updated_ts<?))", past(3), now - 14 * 86400)
     db.x("UPDATE shipments SET archived=1 WHERE archived=0 AND status IN ('ordered','label','shipped','delayed','exception','attempted','pickup','out_for_delivery') AND updated_ts<?", now - 45 * 86400)
     db.x("UPDATE shipments SET archived=1 WHERE archived=0 AND status IN ('delivered','cancelled','return') AND COALESCE(actual_ts,updated_ts)<?", now - 14 * 86400)

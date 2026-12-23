@@ -6,7 +6,7 @@ import email, email.policy, re
 from datetime import date, datetime, timedelta
 from email.utils import parseaddr, parsedate_to_datetime
 from bs4 import BeautifulSoup
-from . import carriers
+from . import carriers, delay
 from .config import TZ
 
 RETAIL = {"amazon.com":"Amazon","walmart.com":"Walmart","target.com":"Target","bestbuy.com":"Best Buy","apple.com":"Apple","costco.com":"Costco","samsclub.com":"Sam's Club",
@@ -143,6 +143,9 @@ def parse(raw):
             re.search(r"\border\s*(?:number|no\.?|id)?\s*(?:#|:|\n)\s*#?([A-Z0-9][A-Z0-9-]{3,24})\b", subj + "\n" + text, re.I)
     order = order[1] if order and re.search(r"\d", order[1]) else None
     if not kind and nums: kind = next((k for k, p in KIND if p.search(text[:1500])), "shipped")
+    # Food, tickets and store pickups send "order" emails too, but nothing is coming to the house.
+    if not nums and re.search(r"pick ?up order|ready for pick ?up|pick(ed)? up (in|at) (the )?store|curbside|order.{0,20}(ready for you|unavailable)|item was unavailable|review your order updates|\btickets?\b|showtime|reservation|dine.?in|carry.?out|takeout|e-?gift|gift card|digital (order|download)|subscription (renew|receipt)", subj + "\n" + text[:1500], re.I): return out
+    if kind == "ordered" and not retailer and not nums and not re.search(r"ship(ping)? (to|address|method)|deliver(y|ing) (to|address)", text, re.I): return out
     # Unknown senders need hard evidence, otherwise newsletters would become parcels.
     if not kind or not (hint or nums or (order and kind)): return out
     if hint and not (nums or order) and kind == "ordered": return out
@@ -172,6 +175,7 @@ def parse(raw):
         stops=(int(stops[1]) if stops[1].isdigit() else words.index(stops[1].lower())) if stops else None,
         reported_ts=stated_time(text, sent) if kind == "delivered" else None,
         signature=bool(re.search(r"signature (is |will be )?(required|needed)", text, re.I) and not re.search(r"no signature (is |will be )?(required|needed)", text, re.I)),
+        why=delay.sentence(text) if kind in ("delayed", "exception", "attempted") else None,
         instructions=ins[1].strip() if ins and kind == "delivered" else None, text=text)
     return out
 

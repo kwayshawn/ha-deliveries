@@ -2,7 +2,7 @@
 import asyncio, json, logging, time
 from datetime import datetime
 import httpx, paho.mqtt.client as mqtt
-from . import db, eta
+from . import db, delay, eta
 from .carriers import NAMES
 from .config import OPT, SUPERVISOR_TOKEN, TZ, VERSION
 from .evidence import H, HA
@@ -58,7 +58,11 @@ def on_change(p, results):
             notify("delivered", f"delivered-{sid}", f"Delivered: {n}", f"{via} reported it at {clock(s['reported_ts'] or s['email_ts'])}." + (f" {s['instructions']}." if s["instructions"] else ""), sid, True)
         elif st in TEXT:
             x = eta.predict(s); w = f" Likely {clock(x['lo'])}–{clock(x['hi'])}." if x and x.get("lo") else ""
-            notify(st, f"{st}-{sid}-{s['eta_date'] or ''}", f"{TEXT[st]}: {n}", f"{via}.{w}", sid)
+            why = ""
+            if st in ("delayed", "exception", "attempted"):
+                try: r = delay.explain(s, via or "The carrier"); why = " " + r["head"] + "." + (" " + r["facts"][0] if r["facts"] else "")
+                except Exception as e: log.warning("delay reason: %s", e)
+            notify(st, f"{st}-{sid}-{s['eta_date'] or ''}", f"{TEXT[st]}: {n}", f"{via}.{w}{why}", sid)
         if s["signature"] and st in ("shipped", "out_for_delivery"): notify("signature", f"sig-{sid}", "Signature needed", f"{n} needs someone home to sign.", sid)
         if s["stops"] is not None and s["stops"] <= 5 and s["status"] == "out_for_delivery": notify("stops5", f"stops-{sid}", f"{via} is {s['stops']} stops away", n, sid)
 

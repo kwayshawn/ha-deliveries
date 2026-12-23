@@ -43,7 +43,7 @@ def conn():
         _c.row_factory = sqlite3.Row
         _c.executescript("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;" + SCHEMA)
         have = {r[1] for r in _c.execute("PRAGMA table_info(shipments)")}
-        for col, t in (("service", "TEXT"), ("checked_ts", "INTEGER")):
+        for col, t in (("service", "TEXT"), ("checked_ts", "INTEGER"), ("delay", "TEXT")):
             if col not in have: _c.execute(f"ALTER TABLE shipments ADD COLUMN {col} {t}")
     return _c
 

@@ -8,7 +8,7 @@ from .config import DEMO, TZ, VERSION
 
 def deco(s, full=False):
     s["carrier_name"] = carriers.NAMES.get(s["carrier"], "Unknown carrier"); s["link"] = carriers.link(s["carrier"], s["tracking"]) if s["sender_ok"] or s["tracking"] else None
-    s["eta"] = eta.predict(s); s["punctual"] = eta.punctuality(s) if s["status"] == "delivered" else None
+    s["eta"] = eta.predict(s); s["delay"] = json.loads(s["delay"]) if s["delay"] else None; s["punctual"] = eta.punctuality(s) if s["status"] == "delivered" else None
     s["weather"] = json.loads(s["weather"]) if s["weather"] else None
     acct, svc = carriers.ups_parts(s["tracking"]); s["service"] = s["service"] or svc; s["sender_hint"] = None; s["unconfirmed"] = bool(s["archived"] and s["status"] in ("label", "shipped", "delayed", "out_for_delivery", "attempted", "pickup"))
     if acct and not s["retailer"]:
@@ -47,7 +47,7 @@ def when(s):
     d = e.get("date") or s["eta_date"]
     if not d: return "No date yet"
     d = datetime.fromisoformat(d).date()
-    if d < now: return "Was due " + dl(d)
+    if d < now: return "Was due " + ("yesterday" if dl(d) == "Yesterday" else dl(d))
     return dl(d) + (f", {c(e['lo'])} to {c(e['hi'])}" if e.get("lo") and e.get("hi") else f", by {c(e['hi'])}" if e.get("hi") else "")
 
 def board(sn, hide=False):
@@ -58,7 +58,7 @@ def board(sn, hide=False):
     out = []
     for r in rows[:18]:
         ev = db.one("SELECT ts,text,status,location FROM events WHERE shipment_id=? AND source!='you' ORDER BY ts DESC,id DESC LIMIT 1", r["id"]) or {}
-        out.append({"id": r["id"], "item": nm(r)[:60], "store": (r["retailer"] or "")[:30], "carrier": r["carrier_name"], "stage": r["status"], "status": STAGE.get(r["status"], r["status"]), "when": when(r), "last": (ev.get("text") or "")[:90], "place": ev.get("location"), "ts": ev.get("ts"), "sign": bool(r["signature"]) and r["status"] != "delivered", "stops": r["stops"] if r["status"] == "out_for_delivery" else None, "out": bool(r["status"] == "delivered" and not r["retrieved_ts"])})
+        out.append({"id": r["id"], "item": nm(r)[:60], "store": (r["retailer"] or "")[:30], "carrier": r["carrier_name"], "stage": r["status"], "status": STAGE.get(r["status"], r["status"]), "when": when(r), "last": (ev.get("text") or "")[:90], "place": ev.get("location"), "ts": ev.get("ts"), "sign": bool(r["signature"]) and r["status"] != "delivered", "stops": r["stops"] if r["status"] == "out_for_delivery" else None, "why": (r["delay"] or {}).get("head"), "whysure": (r["delay"] or {}).get("sure"), "facts": ((r["delay"] or {}).get("facts") or [])[:2], "out": bool(r["status"] == "delivered" and not r["retrieved_ts"])})
     ids = {r["id"]: nm(r)[:60] for r in rows}
     ev = [e for e in db.q("SELECT shipment_id i,ts,status,text,location FROM events WHERE source!='you' AND ts>? ORDER BY ts DESC,id DESC LIMIT 60", sn["now"] - 10 * 86400) if e["i"] in ids]
     return {"packages": out, "activity": [{"item": ids[e["i"]], "ts": e["ts"], "text": (e["text"] if e["status"] == "scan" else STAGE.get(e["status"], e["text"]) or "")[:90], "place": e["location"], "stage": e["status"]} for e in ev[:14]]}
