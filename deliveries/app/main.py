@@ -154,6 +154,7 @@ def action(sid: int, what: str, req: Request):
 def edit(sid: int, req: Request, b: dict = Body()):
     need(sid); u = {k: str(b[k])[:200] or None for k in ("title", "retailer") if k in b}
     if b.get("carrier") in carriers.NAMES: u["carrier"] = b["carrier"]
+    if "signature" in b: u["signature"] = int(bool(b["signature"]))
     if b.get("date"):
         try: d = datetime.strptime(b["date"], "%Y-%m-%d"); at = lambda t: int(datetime.strptime(f"{b['date']} {t}", "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp()) if t else None; u.update(eta_date=b["date"], eta_from=at(b.get("from")), eta_to=at(b.get("to")))
         except ValueError: raise HTTPException(400, "That date or time could not be read")

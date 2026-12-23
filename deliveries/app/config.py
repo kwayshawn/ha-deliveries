@@ -8,7 +8,7 @@ MEDIA = Path(os.getenv("MEDIA_DIR", "/media/deliveries"))
 DEMO = os.getenv("DEMO") == "1"
 SUPERVISOR_TOKEN = os.getenv("SUPERVISOR_TOKEN", "")
 IS_HA_APP = bool(SUPERVISOR_TOKEN)
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 DEFAULTS = {
     "timezone": "America/New_York", "home_street": "", "home_zip": "", "move_in_date": "",
