@@ -1,5 +1,5 @@
 name: Deliveries
-version: "1.1.0"
+version: "1.2.0"
 slug: deliveries
 description: Every package and piece of mail coming to the house, with arrival predictions learned from this address
 url: https://www.home-assistant.io/
