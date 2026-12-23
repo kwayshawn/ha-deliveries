@@ -1,0 +1,10 @@
+# Only for running outside Home Assistant. Put DASHBOARD_PASSWORD in a .env file and reach it over Tailscale or a VPN,
+# never by forwarding a port on the router.
+services:
+  deliveries:
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:8099:8099"]
+    env_file: .env
+    volumes: ["./data:/data", "./media:/media/deliveries"]
+    healthcheck: {test: ["CMD","python3","-c","import urllib.request;urllib.request.urlopen('http://127.0.0.1:8099/healthz')"], interval: 60s}
