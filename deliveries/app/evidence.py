@@ -69,6 +69,8 @@ def correlate():
         p = porch(v); keep_media(v)
         db.update("shipments", s["id"], camera_ts=v["start_ts"], visit_id=v["id"], verify="full" if full else "partial", retrieved_ts=s["retrieved_ts"] or (p or {}).get("off_ts"))
         db.update("visits", v["id"], shipment_id=s["id"]); ingest.settle(s["id"])
+        # The carrier's report arrived late: the camera-only placeholder was this same package.
+        db.x("DELETE FROM shipments WHERE origin='camera' AND id!=? AND camera_ts BETWEEN ? AND ?", s["id"], v["start_ts"] - 60, v["end_ts"] + 420)
     for s in db.q("SELECT s.id, p.off_ts FROM shipments s JOIN visits v ON v.id=s.visit_id JOIN porch p ON p.on_ts BETWEEN v.start_ts AND v.end_ts+420 WHERE s.retrieved_ts IS NULL AND p.off_ts IS NOT NULL"):
         db.update("shipments", s["id"], retrieved_ts=s["off_ts"])
 
@@ -80,7 +82,9 @@ def keep_media(v):
     except httpx.HTTPError as e: log.warning("media: %s", e)
 
 def unmatched_packages(now):
-    """A package on the porch that no carrier has reported 90 minutes later."""
+    """A package on the porch that no carrier has reported 90 minutes later. Needs a synced mailbox:
+    before that, every package would look unknown."""
+    if not db.one("""SELECT 1 FROM accounts WHERE kind='imap' AND enabled=1 AND cursor LIKE '%"ready": true%'"""): return []
     out = []
     for p in db.q("SELECT * FROM porch WHERE on_ts BETWEEN ? AND ?", now - 7 * 86400, now - 5400):
         if db.one("SELECT 1 FROM shipments WHERE status='delivered' AND ABS(actual_ts-?)<5400", p["on_ts"]) or db.one("SELECT 1 FROM shipments WHERE origin='camera' AND camera_ts=?", p["on_ts"]): continue

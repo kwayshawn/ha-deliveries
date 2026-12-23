@@ -48,7 +48,9 @@ def job_camera():
     if not OPT["frigate_url"] or DEMO: return "off"
     after = max(db.kv("frigate_after", 0) - 900, int(time.time()) - 8 * 86400); evidence.import_visits(after); evidence.import_porch(int(time.time()) - 11 * 86400 if not db.kv("porch_seeded") else int(time.time()) - 86400)
     db.setkv("porch_seeded", 1); db.setkv("frigate_after", int(time.time())); evidence.correlate()
-    for sid in evidence.unmatched_packages(int(time.time())): ha.notify("unexpected", f"cam-{sid}", "Package with no tracking", "The door camera saw a package that no carrier has reported.", sid, True)
+    for sid in evidence.unmatched_packages(int(time.time())):
+        if need(sid)["camera_ts"] < time.time() - 6 * 3600: continue          # old finds are listed, not announced
+        ha.notify("unexpected", f"cam-{sid}", "Package with no tracking", "The door camera saw a package that no carrier has reported.", sid, True)
     now = int(time.time())
     for s in db.q("SELECT * FROM shipments WHERE status='delivered' AND camera_ts IS NULL AND verify='carrier' AND email_ts BETWEEN ? AND ?", now - 10800, now - 1800):
         if not db.one("SELECT 1 FROM visits WHERE start_ts BETWEEN ? AND ?", s["email_ts"] - 3600, now): ha.notify("discrepancy", f"nocam-{s['id']}", "Marked delivered, nobody seen", f"{ha.label(s, ha.prefs()['hide_items'])}: the door camera saw no one within an hour of the carrier's report.", s["id"], True)
