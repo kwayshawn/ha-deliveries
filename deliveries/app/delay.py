@@ -11,7 +11,7 @@ CAUSES = [("weather", r"weather|winter storm|snow|\bice\b|hurricane|tornado|floo
  ("connection", r"late (trailer|flight|train|arrival)|missed (the |its |a )?(connection|flight|scheduled|sort|cut)|(trailer|flight|train) (arrived|was) late", "it missed its connection"), ("missort", r"incorrectly (sorted|routed)|mis-?sort|mis-?rout|wrong (facility|location|station)|sent to the (wrong|incorrect)", "it was sent the wrong way"),
  ("customs", r"customs|clearance|\bimport\b|\bduties\b|broker", "customs is holding it"), ("address", r"(incorrect|incomplete|invalid|wrong) (street |delivery )?(address|number)|address (information|correction|is|could)|apartment (number)?", "there is a problem with the address"),
  ("access", r"not in\b|business (is |was )?closed|no access|could not (access|deliver)|receiver .{0,20}(unavailable|not available)|attempt", "nobody could take the delivery"), ("holiday", r"holiday|high volume|peak (season|volume)|increased volume", "holiday volume"),
- ("security", r"security|police|civil", "a security or local disruption"), ("operating", r"operating conditions|operational|network (disruption|delay)|beyond (our|the) control|emergency", "a problem inside the carrier's own network")]
+ ("security", r"security|police|civil", "a security or local disruption"), ("operating", r"operating conditions|operational|network (disruption|delay)|beyond (our|the) control|emergency", '"operating conditions" (trouble in its own network)')]
 CAUSES = [(k, re.compile(p, re.I), t) for k, p, t in CAUSES]
 BAD = {56: "freezing drizzle", 57: "freezing drizzle", 66: "freezing rain", 67: "freezing rain", 73: "snow", 75: "heavy snow", 86: "heavy snow showers", 95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail"}
 GEO = {"t": 0}
