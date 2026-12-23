@@ -17,6 +17,12 @@ SENDERS = {"usps.com":"usps","ups.com":"ups","fedex.com":"fedex","dhl.com":"dhl"
  "speedx.io":"speedx","shipveho.com":"veho","bettertrucks.com":"bettertrucks","gls-us.com":"gls","roadie.com":"roadie","doordash.com":"doordash",
  "uber.com":"ubereats","instacart.com":"instacart","gopuff.com":"gopuff","shipt.com":"target","passportshipping.com":"passport"}
 
+# Service level printed in every 1Z number. Codes shippers negotiate privately are left out rather than guessed.
+UPS_SERVICE = {"01":"Next Day Air","02":"2nd Day Air","03":"Ground","12":"3 Day Select","13":"Next Day Air Saver","14":"Next Day Air Early","59":"2nd Day Air A.M.","YW":"SurePost (may be handed to USPS)"}
+def ups_parts(t):
+    """(shipper account, service) from a valid 1Z number."""
+    return (t[2:8], UPS_SERVICE.get(t[8:10])) if t and t.startswith("1Z") and len(t) == 18 else (None, None)
+
 def link(c, t): return URL[c].format(quote(t or "")) if c in URL and (t or c == "amazon") else None
 
 def ups_ok(s):
@@ -42,8 +48,8 @@ def find(text, hint=None):
         if len(n) in (20, 22) and mod10(n): add("usps", n, m.start())
     for m in re.finditer(r"\b([A-Z]{2})(\d{9})([A-Z]{2})\b", text):
         if s10(m[0]): add("usps" if m[3] == "US" else "yanwen" if m[3] == "YP" else "intl", m[0], m.start())
-    for pat, c in ((r"\b[CD]\d{14}\b","ontrac"),(r"\b(?:1LS|LX|LS)\d{8,16}\b","ontrac"),(r"\bUUS\w{10,20}\b","uniuni"),(r"\bUNI\w{10,20}\b","uniuni"),
-                   (r"\bSPX\w{10,24}\b","speedx"),(r"\bGFUS\d{10,20}\b","gofo"),(r"\bYT\d{16}\b","yunexpress"),(r"\bLP\d{14,18}\b","cainiao"),
+    for pat, c in ((r"\b[CD]\d{14}\b","ontrac"),(r"\b(?:1LS|LX|LS)\d{8,16}\b","ontrac"),(r"\bUUS\w{0,4}\d{8,18}\b","uniuni"),(r"\bUNI\w{0,4}\d{8,18}\b","uniuni"),
+                   (r"\bSPX\w{0,5}\d{8,22}\b","speedx"),(r"\bGFUS\d{10,20}\b","gofo"),(r"\bYT\d{16}\b","yunexpress"),(r"\bLP\d{14,18}\b","cainiao"),
                    (r"\bGM\d{16,20}\b","dhl_ecom")):
         for m in re.finditer(pat, text): add(c, m[0], m.start())
     if hint == "fedex" or "fedex" in low:

@@ -59,6 +59,7 @@ def job_weather():
     c = httpx.get(evidence.HA + "/config", headers=evidence.H, timeout=10).json(); evidence.weather(c["latitude"], c["longitude"])
 def job_model(): ingest.sweep(); return f"model {eta.train()['version']}"
 def job_publish():
+    if not DEMO: ingest.sweep()
     sn = views.snapshot(record=not DEMO); bus.publish(sn)
     if not DEMO: ha.tick(sn)
 def job_clean():
@@ -71,6 +72,8 @@ def job_clean():
 @asynccontextmanager
 async def life(app):
     db.conn(); MEDIA.mkdir(parents=True, exist_ok=True)
+    for r in db.q("SELECT id,tracking FROM shipments WHERE carrier IN ('uniuni','speedx') AND origin='email' AND tracking IS NOT NULL"):
+        if not carriers.find(r["tracking"]): db.x("DELETE FROM shipments WHERE id=?", r["id"])        # 1.0.1 read ordinary words as numbers
     if IS_HA_APP:
         try: i = httpx.get("http://supervisor/addons/self/info", headers=evidence.H, timeout=10).json()["data"]; db.setkv("panel_url", f"/hassio/ingress/{i['slug']}")
         except Exception as e: log.warning("panel address unknown: %s", e)

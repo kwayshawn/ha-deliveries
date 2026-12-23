@@ -137,7 +137,8 @@ def parse(raw):
     if NOISE_SENDER.match(local) or NOISE_SUBJ.search(subj): return out
     text, hrefs = body(msg)
     kind = next((k for k, p in KIND if p.search(subj)), None)
-    nums = carriers.find(subj + "\n" + text + "\n" + hrefs, hint)
+    nums = carriers.find(subj + "\n" + text, hint)
+    if not nums: nums = [n for n in carriers.find(hrefs, hint) if n[0] in ("ups", "amazon", "usps")]      # links are full of random codes
     order = re.search(r"\b(\d{3}-\d{7}-\d{7})\b", subj + text + hrefs) or \
             re.search(r"\border\s*(?:number|no\.?|id)?\s*(?:#|:|\n)\s*#?([A-Z0-9][A-Z0-9-]{3,24})\b", subj + "\n" + text, re.I)
     order = order[1] if order and re.search(r"\d", order[1]) else None

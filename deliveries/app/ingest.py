@@ -112,6 +112,9 @@ def guess(txt):
 
 def sweep():
     """Close out records that stopped updating; nothing is deleted."""
-    now = int(time.time())
+    now = int(time.time()); past = lambda d: datetime.fromtimestamp(now - d * 86400, TZ).date().isoformat()
+    # Many senders never confirm delivery. Silence is recorded as "no confirmation", never as delivered.
+    db.x("""UPDATE shipments SET archived=1 WHERE archived=0 AND missing=0 AND signature=0 AND updated_ts<? AND status IN ('label','shipped','delayed','out_for_delivery','attempted','pickup')
+            AND (eta_date<? OR (eta_date IS NULL AND updated_ts<?) OR status='out_for_delivery')""", now - 3 * 86400, past(3), now - 21 * 86400)
     db.x("UPDATE shipments SET archived=1 WHERE archived=0 AND status IN ('ordered','label','shipped','delayed','exception','attempted','pickup','out_for_delivery') AND updated_ts<?", now - 45 * 86400)
     db.x("UPDATE shipments SET archived=1 WHERE archived=0 AND status IN ('delivered','cancelled','return') AND COALESCE(actual_ts,updated_ts)<?", now - 14 * 86400)

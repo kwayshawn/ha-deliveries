@@ -10,6 +10,10 @@ def deco(s, full=False):
     s["carrier_name"] = carriers.NAMES.get(s["carrier"], "Unknown carrier"); s["link"] = carriers.link(s["carrier"], s["tracking"]) if s["sender_ok"] or s["tracking"] else None
     s["eta"] = eta.predict(s); s["punctual"] = eta.punctuality(s) if s["status"] == "delivered" else None
     s["weather"] = json.loads(s["weather"]) if s["weather"] else None
+    acct, s["service"] = carriers.ups_parts(s["tracking"]); s["sender_hint"] = None; s["unconfirmed"] = bool(s["archived"] and s["status"] in ("label", "shipped", "delayed", "out_for_delivery", "attempted", "pickup"))
+    if acct and not s["retailer"]:
+        # Every UPS shipper has its own account code, so an earlier package can reveal who this one is from.
+        m = db.one("SELECT retailer FROM shipments WHERE tracking LIKE ? AND retailer IS NOT NULL ORDER BY updated_ts DESC LIMIT 1", f"1Z{acct}%"); s["sender_hint"] = m and m["retailer"]
     s["unidentified"] = not s["retailer"] and not s["order_no"] and not s["manual"]
     if s["visit_id"]:
         v = db.one("SELECT * FROM visits WHERE id=?", s["visit_id"]); s["media"] = {k: v[k] for k in ("snapshot", "car_snapshot", "clip")} if v else None
